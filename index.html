@@ -2,7 +2,7 @@
 <html lang="zh-CN"><head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
-<title>单次位置获取 · 梧桐山</title>
+<title>实时位置共享 · 梧桐山</title>
 <style>
   * { box-sizing: border-box; }
   body { margin:0; font-family:-apple-system,BlinkMacSystemFont,"PingFang SC","Microsoft YaHei",sans-serif;
@@ -12,7 +12,7 @@
   .sub { font-size:13px; opacity:.75; margin-bottom:16px; line-height:1.6; }
   button { width:100%; padding:16px; font-size:18px; font-weight:600; border:0; border-radius:14px; background:#f5d06f; color:#1a1a1a; margin-bottom:12px; }
   button.ghost { background:#24493a; color:#eaf5ee; font-weight:500; font-size:15px; padding:12px; }
-  #status { font-size:14px; margin:8px 0 16px; min-height:22px; }
+  #status { font-size:14px; margin:6px 0 14px; min-height:22px; }
   .grid { display:grid; grid-template-columns:1fr 1fr; gap:12px; margin-bottom:14px; }
   .cell { background:#0c1f16; border-radius:12px; padding:12px; }
   .cell .k { font-size:11px; opacity:.6; letter-spacing:.5px; }
@@ -24,45 +24,75 @@
 </style></head>
 <body>
 <div class="card">
-  <h1>📍 单次位置获取</h1>
-  <div class="sub">梧桐山 · 2026-12-20<br>点一下按钮、在弹窗里选「允许」，只取一次当前位置，不做后台持续定位。</div>
-  <button id="grab">获取我的位置（一次）</button>
-  <div id="status"><span class="dot" id="dot"></span><span id="stext">还没获取</span></div>
+  <h1>📍 实时位置共享</h1>
+  <div class="sub">梧桐山 · 2026-12-20<br>点「开始共享」并允许定位，页面可以放后台或锁屏（部分手机锁屏会暂停，回到页面自动续上）。</div>
+  <button id="start">开始共享位置</button>
+  <button class="ghost" id="stop" style="display:none">停止共享</button>
+  <div id="status"><span class="dot" id="dot"></span><span id="stext">未开始</span><span id="wake" style="margin-left:8px;font-size:12px;opacity:.6"></span></div>
   <div class="grid">
     <div class="cell"><div class="k">纬度 LAT</div><div class="v" id="lat">—</div></div>
     <div class="cell"><div class="k">经度 LON</div><div class="v" id="lon">—</div></div>
     <div class="cell"><div class="k">精度</div><div class="v small" id="acc">—</div></div>
-    <div class="cell"><div class="k">时间</div><div class="v small" id="tm">—</div></div>
+    <div class="cell"><div class="k">已上传</div><div class="v small" id="cnt">0</div></div>
   </div>
   <button class="ghost" id="open">在高德里打开我的位置</button>
-  <div class="foot">每次只发送一条坐标（含时间与精度），不会连续上报。</div>
+  <div class="foot">每 2.5 秒发一条坐标，只在你自己电脑上的 Hermes 接收。</div>
 </div>
 <script>
 (() => {
   const TOPIC = "wtloc-715cf45cbce10cf1fbd0";
   const $ = id => document.getElementById(id);
+  let last = 0, count = 0, watchId = null, wakeLock = null;
+
+  async function keepAwake() {
+    try {
+      if ("wakeLock" in navigator) {
+        wakeLock = await navigator.wakeLock.request("screen");
+        $("wake").textContent = "· 屏幕常亮中";
+        wakeLock.addEventListener("release", () => { $("wake").textContent = ""; });
+      }
+    } catch (e) { $("wake").textContent = ""; }
+  }
+  async function send(p) {
+    const c = p.coords;
+    const body = JSON.stringify({ lat: c.latitude, lon: c.longitude, acc: c.accuracy, spd: c.speed, hdg: c.heading, alt: c.altitude, ts: Date.now() });
+    try {
+      const r = await fetch("https://ntfy.envs.net/" + TOPIC, { method: "POST", headers: { "Content-Type": "text/plain" }, body });
+      if (r.ok) { count++; $("cnt").textContent = count; $("dot").className = "dot on"; $("stext").textContent = "共享中 · " + new Date().toLocaleTimeString("zh-CN"); }
+      else { $("stext").textContent = "服务器返回 " + r.status + "，重试中…"; }
+    } catch (e) { $("stext").textContent = "上传中断，重试中…"; }
+  }
   function onPos(p) {
-    const c = p.coords, now = new Date();
+    const c = p.coords;
     $("lat").textContent = c.latitude.toFixed(6);
     $("lon").textContent = c.longitude.toFixed(6);
     $("acc").textContent = "±" + Math.round(c.accuracy) + " m";
-    $("tm").textContent = now.toLocaleTimeString("zh-CN");
-    $("dot").className = "dot on";
-    const body = JSON.stringify({ lat: c.latitude, lon: c.longitude, acc: c.accuracy, spd: c.speed, alt: c.altitude, ts: Date.now(), once: 1 });
-    fetch("https://ntfy.envs.net/" + TOPIC, { method: "POST", headers: { "Content-Type": "text/plain" }, body })
-      .then(r => { $("stext").textContent = r.ok ? "已发送 ✓" : ("服务器返回 " + r.status); })
-      .catch(() => { $("stext").textContent = "上传失败，再点一次"; });
-    $("stext").textContent = "已拿到位置，发送中…";
+    const now = Date.now();
+    if (now - last > 2500) { last = now; send(p); }
   }
-  function onErr(e) {
-    $("dot").className = "dot";
-    $("stext").textContent = "定位出错: " + ({1:"未授权",2:"信号不可用",3:"超时"}[e.code] || e.message);
-  }
-  $("grab").onclick = () => {
+  function onErr(e) { $("dot").className = "dot"; $("stext").textContent = "定位出错: " + ({1:"未授权",2:"信号不可用",3:"超时"}[e.code] || e.message); }
+
+  $("start").onclick = () => {
     if (!navigator.geolocation) { $("stext").textContent = "此浏览器不支持定位"; return; }
-    $("stext").textContent = "正在获取位置…";
-    navigator.geolocation.getCurrentPosition(onPos, onErr, { enableHighAccuracy: true, maximumAge: 0, timeout: 20000 });
+    if (watchId !== null) return;
+    watchId = navigator.geolocation.watchPosition(onPos, onErr, { enableHighAccuracy: true, maximumAge: 3000, timeout: 20000 });
+    navigator.geolocation.getCurrentPosition(onPos, onErr, { enableHighAccuracy: true, timeout: 15000 });
+    $("stext").textContent = "正在请求定位权限…";
+    $("start").style.display = "none"; $("stop").style.display = "block";
+    keepAwake();
   };
+  $("stop").onclick = () => {
+    if (watchId !== null) { navigator.geolocation.clearWatch(watchId); watchId = null; }
+    $("dot").className = "dot"; $("stext").textContent = "已停止共享";
+    $("start").style.display = "block"; $("stop").style.display = "none";
+    if (wakeLock) { try { wakeLock.release(); } catch (e) {} wakeLock = null; }
+  };
+  document.addEventListener("visibilitychange", () => {
+    if (document.visibilityState === "visible") {
+      keepAwake();
+      if (watchId !== null) navigator.geolocation.getCurrentPosition(onPos, onErr, { enableHighAccuracy: true, timeout: 15000 });
+    }
+  });
   $("open").onclick = () => {
     if ($("lat").textContent === "—") { alert("还没有位置"); return; }
     location.href = "https://uri.amap.com/marker?position=" + $("lon").textContent + "," + $("lat").textContent + "&name=" + encodeURIComponent("我的位置") + "&coordinate=wgs84&callnative=1";
