@@ -36,11 +36,34 @@
   </div>
   <button class="ghost" id="open">在高德里打开我的位置</button>
   <div class="foot">每次只发送一条坐标（含时间与精度），不会连续上报。</div>
+  <div id="pend" style="font-size:13px;color:#f5d06f;margin-top:8px"></div>
 </div>
 <script>
 (() => {
   const TOPIC = "wtloc-715cf45cbce10cf1fbd0";
+  const URL = "https://ntfy.envs.net/" + TOPIC;
   const $ = id => document.getElementById(id);
+  const pendingKey = "wt_pending_locs";
+
+  function loadPending() { try { return JSON.parse(localStorage.getItem(pendingKey) || "[]"); } catch (e) { return []; } }
+  function savePending(a) { try { localStorage.setItem(pendingKey, JSON.stringify(a)); } catch (e) {} showPending(); }
+  function showPending() {
+    const n = loadPending().length;
+    const el = document.getElementById("pend");
+    if (el) el.textContent = n ? ("📦 手机里还存着 " + n + " 条待发送，有网自动补发") : "";
+  }
+  async function postOne(body) {
+    const r = await fetch(URL, { method: "POST", headers: { "Content-Type": "text/plain" }, body });
+    if (!r.ok) throw new Error("http " + r.status);
+  }
+  async function flushPending() {
+    let q = loadPending();
+    if (!q.length) return;
+    while (q.length) {
+      try { await postOne(q[0]); } catch (e) { break; }
+      q.shift(); savePending(q);
+    }
+  }
   function onPos(p) {
     const c = p.coords, now = new Date();
     $("lat").textContent = c.latitude.toFixed(6);
@@ -48,11 +71,14 @@
     $("acc").textContent = "±" + Math.round(c.accuracy) + " m";
     $("tm").textContent = now.toLocaleTimeString("zh-CN");
     $("dot").className = "dot on";
-    $("stext").textContent = "已拿到位置，发送中…";
     const body = JSON.stringify({ lat: c.latitude, lon: c.longitude, acc: c.accuracy, spd: c.speed, alt: c.altitude, ts: Date.now(), once: 1 });
-    fetch("https://ntfy.envs.net/" + TOPIC, { method: "POST", headers: { "Content-Type": "text/plain" }, body })
-      .then(r => { $("stext").textContent = r.ok ? "已发送 ✓" : ("服务器返回 " + r.status); })
-      .catch(() => { $("stext").textContent = "上传失败，再点一次"; });
+    $("stext").textContent = "已拿到位置，发送中…";
+    postOne(body)
+      .then(() => { $("stext").textContent = "已发送 ✓"; flushPending(); })
+      .catch(() => {
+        const q = loadPending(); q.push(body); savePending(q);
+        $("stext").textContent = "没网/发送失败 —— 位置已存在手机里，有网自动补发";
+      });
   }
   function onErr(e) {
     $("dot").className = "dot";
@@ -61,12 +87,15 @@
   $("grab").onclick = () => {
     if (!navigator.geolocation) { $("stext").textContent = "此浏览器不支持定位"; return; }
     $("stext").textContent = "正在获取位置…";
-    navigator.geolocation.getCurrentPosition(onPos, onErr, { enableHighAccuracy: true, maximumAge: 0, timeout: 20000 });
+    navigator.geolocation.getCurrentPosition(onPos, onErr, { enableHighAccuracy: true, maximumAge: 0, timeout: 30000 });
   };
   $("open").onclick = () => {
     if ($("lat").textContent === "—") { alert("还没有位置"); return; }
     location.href = "https://uri.amap.com/marker?position=" + $("lon").textContent + "," + $("lat").textContent + "&name=" + encodeURIComponent("我的位置") + "&coordinate=wgs84&callnative=1";
   };
+  window.addEventListener("online", () => { $("stext").textContent = "网络恢复，补发中…"; flushPending(); });
+  document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible") flushPending(); });
+  showPending();
 })();
 </script>
 </body></html>
