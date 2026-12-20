@@ -1,0 +1,73 @@
+<!doctype html>
+<html lang="zh-CN"><head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>实时位置共享 · 梧桐山</title>
+<style>
+  * { box-sizing: border-box; }
+  body { margin:0; font-family:-apple-system,BlinkMacSystemFont,"PingFang SC","Microsoft YaHei",sans-serif;
+         background:#0f2417; color:#eaf5ee; min-height:100vh; padding:22px 18px 40px; }
+  .card { background:#163326; border:1px solid #2b5c42; border-radius:18px; padding:20px; max-width:520px; margin:0 auto; }
+  h1 { font-size:20px; margin:0 0 6px; }
+  .sub { font-size:13px; opacity:.75; margin-bottom:16px; line-height:1.6; }
+  button { width:100%; padding:15px; font-size:17px; font-weight:600; border:0; border-radius:14px; background:#f5d06f; color:#1a1a1a; margin-bottom:12px; }
+  button.ghost { background:#24493a; color:#eaf5ee; font-weight:500; font-size:15px; padding:12px; }
+  #status { font-size:14px; margin:6px 0 14px; min-height:20px; }
+  .grid { display:grid; grid-template-columns:1fr 1fr; gap:12px; margin-bottom:14px; }
+  .cell { background:#0c1f16; border-radius:12px; padding:12px; }
+  .cell .k { font-size:11px; opacity:.6; letter-spacing:.5px; }
+  .cell .v { font-size:20px; font-weight:600; font-variant-numeric:tabular-nums; margin-top:4px; word-break:break-all; }
+  .cell .v.small { font-size:15px; }
+  .dot { display:inline-block; width:9px; height:9px; border-radius:50%; background:#6b6b6b; margin-right:6px; }
+  .dot.on { background:#4be38a; box-shadow:0 0 10px #4be38a; }
+</style></head>
+<body>
+<div class="card">
+  <h1>📍 实时位置共享</h1>
+  <div class="sub">梧桐山 · 2026-12-20<br>点下面按钮并选「允许」定位。背景：抖音/微信都不影响；锁屏后 iOS 可能暂停，回到页面会自动续上。</div>
+  <button id="start">开始共享位置</button>
+  <div id="status"><span class="dot" id="dot"></span><span id="stext">未开始</span></div>
+  <div class="grid">
+    <div class="cell"><div class="k">纬度 LAT</div><div class="v" id="lat">—</div></div>
+    <div class="cell"><div class="k">经度 LON</div><div class="v" id="lon">—</div></div>
+    <div class="cell"><div class="k">精度</div><div class="v small" id="acc">—</div></div>
+    <div class="cell"><div class="k">已上传</div><div class="v small" id="cnt">0</div></div>
+  </div>
+  <button class="ghost" id="open">在高德里打开我的位置</button>
+</div>
+<script>
+(() => {
+  const TOPIC = "wtloc-715cf45cbce10cf1fbd0";
+  const $ = id => document.getElementById(id);
+  let last = 0, count = 0, watchId = null;
+  async function send(pos) {
+    const c = pos.coords;
+    const body = JSON.stringify({ lat: c.latitude, lon: c.longitude, acc: c.accuracy, spd: c.speed, hdg: c.heading, alt: c.altitude, ts: Date.now() });
+    try {
+      const r = await fetch("https://ntfy.sh/" + TOPIC, { method: "POST", headers: { "Content-Type": "text/plain", "X-Title": "loc" }, body });
+      if (r.ok) { count++; $("cnt").textContent = count; $("dot").className = "dot on"; $("stext").textContent = "共享中 · " + new Date().toLocaleTimeString("zh-CN"); }
+      else { $("stext").textContent = "服务器返回 " + r.status + "，重试中…"; }
+    } catch (e) { $("stext").textContent = "上传中断，重试中…"; }
+  }
+  function onPos(p) {
+    const c = p.coords;
+    $("lat").textContent = c.latitude.toFixed(6);
+    $("lon").textContent = c.longitude.toFixed(6);
+    $("acc").textContent = "±" + Math.round(c.accuracy) + " m";
+    const now = Date.now();
+    if (now - last > 2500) { last = now; send(p); }
+  }
+  function onErr(e) { $("stext").textContent = "定位出错: " + ({1:"未授权",2:"信号不可用",3:"超时"}[e.code] || e.message); $("dot").className = "dot"; }
+  $("start").onclick = () => {
+    if (!navigator.geolocation) { $("stext").textContent = "此浏览器不支持定位"; return; }
+    watchId = navigator.geolocation.watchPosition(onPos, onErr, { enableHighAccuracy: true, maximumAge: 3000, timeout: 20000 });
+    navigator.geolocation.getCurrentPosition(onPos, onErr, { enableHighAccuracy: true, timeout: 15000 });
+    $("stext").textContent = "正在请求定位权限…";
+  };
+  $("open").onclick = () => {
+    if ($("lat").textContent === "—") { alert("还没有位置"); return; }
+    location.href = "https://uri.amap.com/marker?position=" + $("lon").textContent + "," + $("lat").textContent + "&name=" + encodeURIComponent("我的位置") + "&coordinate=wgs84&callnative=1";
+  };
+})();
+</script>
+</body></html>
