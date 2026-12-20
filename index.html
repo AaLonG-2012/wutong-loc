@@ -26,7 +26,7 @@
   <h1>📍 实时位置共享</h1>
   <div class="sub">梧桐山 · 2026-12-20<br>点下面按钮并选「允许」定位。背景：抖音/微信都不影响；锁屏后 iOS 可能暂停，回到页面会自动续上。</div>
   <button id="start">开始共享位置</button>
-  <div id="status"><span class="dot" id="dot"></span><span id="stext">未开始</span></div>
+  <div id="status"><span class="dot" id="dot"></span><span id="stext">未开始</span><span id="wake" style="margin-left:10px;opacity:.6;font-size:12px"></span></div>
   <div class="grid">
     <div class="cell"><div class="k">纬度 LAT</div><div class="v" id="lat">—</div></div>
     <div class="cell"><div class="k">经度 LON</div><div class="v" id="lon">—</div></div>
@@ -63,7 +63,26 @@
     watchId = navigator.geolocation.watchPosition(onPos, onErr, { enableHighAccuracy: true, maximumAge: 3000, timeout: 20000 });
     navigator.geolocation.getCurrentPosition(onPos, onErr, { enableHighAccuracy: true, timeout: 15000 });
     $("stext").textContent = "正在请求定位权限…";
+    keepAwake();
   };
+  let wakeLock = null;
+  async function keepAwake() {
+    try {
+      if ("wakeLock" in navigator) {
+        wakeLock = await navigator.wakeLock.request("screen");
+        $("wake").textContent = "· 屏幕常亮中";
+        wakeLock.addEventListener("release", () => { $("wake").textContent = ""; });
+      }
+    } catch (e) { $("wake").textContent = ""; }
+  }
+  document.addEventListener("visibilitychange", () => {
+    if (document.visibilityState === "visible") {
+      keepAwake();
+      if (watchId !== null) {
+        navigator.geolocation.getCurrentPosition(onPos, onErr, { enableHighAccuracy: true, timeout: 15000 });
+      }
+    }
+  });
   $("open").onclick = () => {
     if ($("lat").textContent === "—") { alert("还没有位置"); return; }
     location.href = "https://uri.amap.com/marker?position=" + $("lon").textContent + "," + $("lat").textContent + "&name=" + encodeURIComponent("我的位置") + "&coordinate=wgs84&callnative=1";
