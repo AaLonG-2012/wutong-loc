@@ -44,7 +44,7 @@
     const c = pos.coords;
     const body = JSON.stringify({ lat: c.latitude, lon: c.longitude, acc: c.accuracy, spd: c.speed, hdg: c.heading, alt: c.altitude, ts: Date.now() });
     try {
-      const r = await fetch("https://ntfy.sh/" + TOPIC, { method: "POST", headers: { "Content-Type": "text/plain", "X-Title": "loc" }, body });
+      const r = await fetch("https://ntfy.envs.net/" + TOPIC, { method: "POST", headers: { "Content-Type": "text/plain" }, body });
       if (r.ok) { count++; $("cnt").textContent = count; $("dot").className = "dot on"; $("stext").textContent = "共享中 · " + new Date().toLocaleTimeString("zh-CN"); }
       else { $("stext").textContent = "服务器返回 " + r.status + "，重试中…"; }
     } catch (e) { $("stext").textContent = "上传中断，重试中…"; }
